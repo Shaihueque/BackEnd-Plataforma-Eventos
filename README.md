@@ -56,7 +56,8 @@ plataforma-eventos/
 │   │   ├── health.controller.js
 │   │   ├── events.controller.js
 │   │   ├── sessions.controller.js
-│   │   └── inscriptions.controller.js
+│   │   ├── inscriptions.controller.js
+│   │   └── users.controller.js
 │   │
 │   ├── models/
 │   │   ├── User.js
@@ -67,7 +68,8 @@ plataforma-eventos/
 │   │   ├── health.router.js
 │   │   ├── events.router.js
 │   │   ├── sessions.router.js
-│   │   └── inscriptions.router.js
+│   │   ├── inscriptions.router.js
+│   │   └── users.router.js
 │   │
 │   ├── services/
 │   │   ├── users.service.js
@@ -86,6 +88,7 @@ plataforma-eventos/
 │   │
 │   ├── middlewares/
 │   │   ├── passport.middleware.js
+│   │   ├── authorization.middleware.js
 │   │   ├── errorHandler.middleware.js
 │   │   └── notFound.middleware.js
 │   │
@@ -97,7 +100,8 @@ plataforma-eventos/
 │   │
 │   └── validations/
 │       ├── users.validation.js
-│       └── inscriptions.validation.js
+│       ├── inscriptions.validation.js
+│       └── events.validation.js
 │
 ├── .env.example
 ├── .gitignore
@@ -116,7 +120,7 @@ El proyecto utiliza una estructura modular que separa las responsabilidades de l
 - **Repositories:** abstracción del acceso a los datos.
 - **DAO:** operaciones de acceso a la base de datos.
 - **Models:** definición de las entidades principales del sistema.
-- **Middlewares:** procesamiento y validación de solicitudes, ejecución de estrategias de Passport y manejo de errores.
+- **Middlewares:** procesamiento y validación de solicitudes, ejecución de estrategias de Passport, autorización por roles y manejo de errores.
 - **Config:** configuración general de la aplicación, conexión a MongoDB, cookies de autenticación y estrategias de Passport.
 - **Validations:** validación y normalización de los datos recibidos.
 - **Utils:** funciones reutilizables para contraseñas, JWT, errores personalizados y transacciones de MongoDB.
@@ -128,7 +132,10 @@ Actualmente, la API cuenta con los siguientes endpoints:
 | Método | Endpoint | Descripción |
 |---|---|---|
 | GET | `/api/health` | Verifica el estado del servidor. |
-| GET | `/api/events` | Consulta inicial de eventos. |
+| GET | `/api/events` | Consulta pública de eventos publicados. |
+| POST | `/api/events` | Crea un evento (organizador o administrador). |
+| PUT | `/api/events/:id` | Actualiza un evento (organizador propietario o administrador). |
+| PATCH | `/api/events/:id/cancel` | Cancela un evento y sus inscripciones activas (organizador propietario o administrador). |
 | GET | `/api/sessions` | Ruta inicial del recurso de sesiones. |
 | POST | `/api/sessions/register` | Registra un nuevo usuario mediante la estrategia `register` de Passport, con validación de datos y contraseña protegida mediante bcrypt. |
 | POST | `/api/sessions/login` | Inicia sesión mediante la estrategia `login` y establece la cookie JWT. |
@@ -138,6 +145,7 @@ Actualmente, la API cuenta con los siguientes endpoints:
 | GET | `/api/inscriptions/:id` | Consulta una inscripción por su identificador. |
 | POST | `/api/inscriptions` | Crea o reactiva una inscripción. |
 | PATCH | `/api/inscriptions/:id/cancel` | Cancela una inscripción y libera sus entradas. |
+| GET | `/api/users` | Lista los usuarios sin contraseñas (solo administrador). |
 
 ### Ejemplos de respuestas
 
@@ -367,6 +375,137 @@ El servidor envía una instrucción para borrar la cookie `currentUser` del clie
 
 El cierre de sesión conserva su controlador original y no requiere una estrategia de Passport.
 
+## Autorización por roles
+
+El modelo `User` admite tres roles: `user` (usuario), `organizer` (organizador) y `admin` (administrador). El registro público asigna siempre `user`, independientemente del rol enviado por el cliente. Actualmente no existe un endpoint para cambiar roles; durante las pruebas se asignaron los roles privilegiados directamente en MongoDB Atlas.
+
+### Matriz de permisos
+
+| Operación | Sin sesión | user | organizer | admin |
+|---|---|---|---|---|
+| Consultar eventos publicados | Sí | Sí | Sí | Sí |
+| Consultar la sesión actual | No | Sí | Sí | Sí |
+| Crear eventos | No | No | Sí | Sí |
+| Actualizar o cancelar eventos propios | No | No | Sí | Sí |
+| Actualizar o cancelar eventos ajenos | No | No | No | Sí |
+| Listar usuarios | No | No | No | Sí |
+
+### Middleware de autorización
+
+El middleware `authorizeRoles(...allowedRoles)`, ubicado en `src/middlewares/authorization.middleware.js`, verifica el rol de `req.user`. En las rutas protegidas se ejecuta después de `passportAuthenticate('current')`. La autenticación identifica al usuario; la autorización determina si puede realizar la operación solicitada. El control de propiedad de los eventos se aplica adicionalmente en el servicio y en las condiciones de actualización de MongoDB.
+
+- `401 Unauthorized`: no existe una autenticación válida. La respuesta utiliza el mensaje `No autenticado`, mostrado en la sección de autenticación.
+- `403 Forbidden`: el usuario está autenticado, pero no posee el rol o la propiedad requeridos.
+
+```json
+{
+  "status": "error",
+  "message": "No tenés permisos para realizar esta acción"
+}
+```
+
+Los permisos se obtienen del JWT, según las limitaciones descritas en la estrategia `current`. Un cambio de rol o la eliminación de un usuario en MongoDB no invalida automáticamente un token vigente.
+
+## Gestión de eventos
+
+### Consulta pública
+
+`GET /api/events` devuelve exclusivamente eventos con estado `published`, sin requerir autenticación. Los eventos en borrador (`draft`) o cancelados (`cancelled`) no aparecen en el listado.
+
+### Creación de eventos
+
+`POST /api/events` requiere una sesión válida y el rol `organizer` o `admin`.
+
+Ejemplo de solicitud JSON:
+
+```json
+{
+  "title": "Congreso Tech 2027",
+  "description": "Encuentro de tecnología e innovación",
+  "date": "2027-04-15T18:00:00.000Z",
+  "location": "La Plata, Buenos Aires",
+  "capacity": 150,
+  "category": "Tecnología",
+  "status": "published"
+}
+```
+
+- Los campos de texto obligatorios deben ser cadenas no vacías y se eliminan sus espacios exteriores.
+- La fecha debe ser una cadena interpretable como fecha válida y la capacidad un entero mayor o igual a 1.
+- El estado inicial puede ser `draft` (por defecto) o `published`.
+- El organizador se obtiene de `req.user.id` y las entradas reservadas (`reservedTickets`) se inicializan en cero. Los valores enviados por el cliente para estos campos no se utilizan.
+
+La respuesta exitosa es `201 Created`, con `status: "success"`, el mensaje `Evento creado correctamente` y el evento creado en `payload`. Los eventos conservan el identificador `_id` de MongoDB en sus respuestas.
+
+### Actualización de eventos
+
+`PUT /api/events/:id` permite actualizar parcialmente un evento. Los organizadores solo pueden modificar sus propios eventos; los administradores pueden modificar cualquier evento no cancelado.
+
+Ejemplo de solicitud JSON:
+
+```json
+{
+  "title": "Congreso Tech 2027 - Actualizado",
+  "capacity": 200
+}
+```
+
+Se admiten los campos `title`, `description`, `date`, `location`, `capacity`, `category` y `status`. Se ignoran los campos no permitidos, incluidos el organizador y las entradas reservadas. Debe proporcionarse al menos un campo válido para actualizar.
+
+La capacidad no puede ser inferior a las entradas reservadas. Un evento con reservas no puede volver al estado `draft`, y el estado `cancelled` solo se establece mediante la operación específica de cancelación. Las condiciones de actualización del DAO refuerzan estas restricciones frente a operaciones concurrentes.
+
+La respuesta exitosa es `200 OK`, con el mensaje `Evento actualizado correctamente` y el evento actualizado en `payload`.
+
+### Cancelación lógica de eventos
+
+`PATCH /api/events/:id/cancel` aplica los mismos permisos de propiedad que la actualización y no requiere un cuerpo de solicitud.
+
+La operación se ejecuta dentro de una transacción de MongoDB mediante `executeTransaction`:
+
+- Cambia el estado del evento a `cancelled`, sin eliminar físicamente el documento.
+- Establece `reservedTickets` en cero.
+- Cancela todas las inscripciones activas (`pending` y `confirmed`) asociadas al evento.
+
+La respuesta exitosa es `200 OK`, con el mensaje `Evento cancelado correctamente`. El objeto `payload` contiene `event` (el evento cancelado) y `cancelledInscriptions` (cantidad de inscripciones modificadas).
+
+Los eventos cancelados no pueden modificarse ni admitir nuevas inscripciones o reactivaciones. No existe una ruta pública de eliminación física de eventos.
+
+### Errores de gestión de eventos
+
+| Código HTTP | Situación |
+|---|---|
+| 400 | Identificador inválido, datos incorrectos o ausencia de campos permitidos. |
+| 401 | Falta una autenticación válida. |
+| 403 | Rol no autorizado o intento de gestionar un evento ajeno como organizador. |
+| 404 | Evento inexistente. |
+| 409 | Evento cancelado, capacidad incompatible con reservas, cambio a borrador con reservas o conflicto durante la operación. |
+
+Las validaciones de entrada se centralizan en `src/validations/events.validation.js` y las reglas de negocio en `src/services/events.service.js`.
+
+## Administración de usuarios
+
+`GET /api/users` requiere autenticación y el rol `admin`. El servicio de usuarios selecciona explícitamente los campos públicos de cada usuario, sin devolver contraseñas ni hashes.
+
+Ejemplo de respuesta (`200 OK`):
+
+```json
+{
+  "status": "success",
+  "message": "Usuarios obtenidos correctamente",
+  "payload": [
+    {
+      "id": "IDENTIFICADOR_DEL_USUARIO",
+      "first_name": "Ana",
+      "last_name": "Pérez",
+      "email": "ana@mail.com",
+      "role": "user"
+    }
+  ]
+}
+```
+
+El listado no incluye paginación en esta etapa. Las solicitudes sin autenticación reciben 401 y las realizadas por usuarios u organizadores reciben 403.
+
 ## Gestión de inscripciones
 
 El módulo permite consultar, crear, reactivar y cancelar inscripciones a eventos publicados.
@@ -379,7 +518,7 @@ El módulo permite consultar, crear, reactivar y cancelar inscripciones a evento
 - La reserva de entradas utiliza operaciones atómicas y las operaciones de inscripción se ejecutan mediante transacciones de MongoDB, centralizadas en `src/utils/transaction.utils.js`.
 - Las validaciones de entrada se encuentran en `src/validations/inscriptions.validation.js`.
 
-Actualmente, las rutas de eventos e inscripciones no cuentan con autorización por roles. La ruta `/api/sessions/current` requiere autenticación.
+Actualmente, las rutas de inscripciones todavía no cuentan con autenticación ni autorización por roles. Su protección y el control de propiedad de las inscripciones quedan pendientes antes de utilizar la API en producción.
 
 ## Manejo centralizado de errores
 
@@ -455,7 +594,7 @@ Por defecto, la aplicación utiliza el puerto `3000`.
 
 ## Verificación funcional con Postman
 
-Se realizaron pruebas manuales durante el desarrollo y la integración de Passport.js.
+Se realizaron pruebas manuales durante el desarrollo, la integración de Passport.js y la incorporación de la autorización por roles.
 
 | Módulo | Operación | Resultado HTTP |
 |---|---|---|
@@ -480,6 +619,36 @@ Se realizaron pruebas manuales durante el desarrollo y la integración de Passpo
 También se realizaron comprobaciones manuales de creación, cancelación y reactivación de inscripciones, así como del control de capacidad y la reserva y liberación de entradas.
 
 Se confirmaron los mensajes de error en español para las siete verificaciones finales de autenticación y registro. Las consultas finales de salud, eventos e inscripciones se verificaron por su código HTTP.
+
+### Pruebas de autorización y gestión de eventos
+
+| Operación | Resultado HTTP |
+|---|---|
+| Registro con rol `organizer` solicitado | 201, rol `user` |
+| Consulta pública sin sesión, excluyendo borradores y cancelados | 200 |
+| Creación de evento sin sesión | 401 |
+| Creación de evento con rol `user` | 403 |
+| Creación de evento con rol `organizer` o `admin` | 201 |
+| Creación con campos protegidos enviados por el cliente | 201, organizador autenticado y reservas en cero |
+| Creación con datos inválidos | 400 |
+| Actualización sin sesión o con rol `user` | 401 / 403 |
+| Actualización de evento propio por organizador | 200 |
+| Actualización de evento ajeno por organizador | 403 |
+| Actualización de evento ajeno por administrador | 200 |
+| Actualización con identificador inválido o datos inválidos | 400 |
+| Actualización de evento inexistente | 404 |
+| Capacidad inferior a las reservas o borrador con reservas | 409 |
+| Publicación de un evento en borrador | 200 |
+| Cancelación sin sesión, con rol `user` o de evento ajeno por organizador | 401 / 403 / 403 |
+| Cancelación de evento propio por organizador o por administrador | 200 |
+| Cancelación con identificador inválido o inexistente | 400 / 404 |
+| Repetición de cancelación o modificación de evento cancelado | 409 |
+| Reactivación de inscripción en evento cancelado | 409 |
+| Listado de usuarios sin sesión | 401 |
+| Listado de usuarios con rol `user` u `organizer` | 403 |
+| Listado de usuarios con rol `admin` | 200, sin contraseñas |
+
+También se comprobó la cancelación de un evento con entradas reservadas y su inscripción asociada, así como la continuidad del flujo de login, current y logout. Estas verificaciones son manuales; la suite automatizada queda pendiente.
 
 ### Reproducción del flujo de autenticación
 
