@@ -49,3 +49,11 @@ export const deleteInscription = async (id) => {
 export const cancelInscription = async (id, session) => {
     return await inscriptionsDAO.cancelInscription(id, session);
 };
+
+// Cancelar todas las inscripciones activas de un evento
+export const cancelInscriptionsByEvent = async (eventId, session) => {
+    return await inscriptionsDAO.cancelInscriptionsByEvent(
+        eventId,
+        session
+    );
+};

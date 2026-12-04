@@ -5,9 +5,14 @@ export const getAllEvents = async () => {
     return await eventsDAO.getAllEvents();
 };
 
+// Obtener únicamente los eventos publicados
+export const getPublishedEvents = async () => {
+    return await eventsDAO.getPublishedEvents();
+};
+
 // Obtener un evento por su ID
-export const getEventById = async (id) => {
-    return await eventsDAO.getEventById(id);
+export const getEventById = async (id, session = null) => {
+    return await eventsDAO.getEventById(id, session);
 };
 
 // Crear un evento
@@ -15,9 +20,22 @@ export const createEvent = async (eventData) => {
     return await eventsDAO.createEvent(eventData);
 };
 
-// Actualizar un evento
-export const updateEvent = async (id, eventData) => {
-    return await eventsDAO.updateEvent(id, eventData);
+// Actualizar un evento aplicando el control de propiedad
+export const updateEvent = async (id, eventData, organizerId = null) => {
+    return await eventsDAO.updateEvent(
+        id,
+        eventData,
+        organizerId
+    );
+};
+
+// Cancelar un evento dentro de una transacción
+export const cancelEvent = async (id, organizerId, session) => {
+    return await eventsDAO.cancelEvent(
+        id,
+        organizerId,
+        session
+    );
 };
 
 // Eliminar un evento

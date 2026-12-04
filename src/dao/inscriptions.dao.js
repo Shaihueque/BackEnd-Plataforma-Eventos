@@ -71,3 +71,24 @@ export const cancelInscription = async (id, session) => {
         }
     );
 };
+
+// Cancelar todas las inscripciones activas de un evento
+export const cancelInscriptionsByEvent = async (eventId, session) => {
+
+    // Actualizar únicamente las inscripciones activas
+    return await Inscription.updateMany(
+        {
+            event: eventId,
+            status: { $in: ['pending', 'confirmed'] }
+        },
+        {
+            $set: {
+                status: 'cancelled'
+            }
+        },
+        {
+            runValidators: true,
+            session
+        }
+    );
+};

@@ -81,3 +81,19 @@ export const loginUser = async (userData) => {
         role: user.role
     };
 };
+
+// Obtener todos los usuarios sin exponer información sensible
+export const getAllUsers = async () => {
+
+    // Obtener los usuarios mediante el repositorio
+    const users = await usersRepository.getAllUsers();
+
+    // Devolver únicamente los campos permitidos
+    return users.map((user) => ({
+        id: user._id.toString(),
+        first_name: user.firstName,
+        last_name: user.lastName,
+        email: user.email,
+        role: user.role
+    }));
+};
