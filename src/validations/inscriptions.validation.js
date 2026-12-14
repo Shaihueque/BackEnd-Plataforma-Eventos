@@ -6,10 +6,7 @@ export const validateCreateInscriptionData = (inscriptionData) => {
     const { user, event, quantity = 1 } = inscriptionData ?? {};
 
     // Validar los identificadores del usuario y del evento
-    if (
-        !mongoose.isValidObjectId(user) ||
-        !mongoose.isValidObjectId(event)
-    ) {
+    if (!mongoose.isValidObjectId(user) || !mongoose.isValidObjectId(event)) {
         throw new AppError(
             'El identificador del usuario o del evento no es válido',
             400
@@ -17,11 +14,7 @@ export const validateCreateInscriptionData = (inscriptionData) => {
     }
 
     // Validar la cantidad de entradas
-    if (
-        !Number.isInteger(quantity) ||
-        quantity < 1 ||
-        quantity > 4
-    ) {
+    if (!Number.isInteger(quantity) || quantity < 1 || quantity > 4) {
         throw new AppError(
             'La cantidad de entradas debe ser un número entero entre 1 y 4',
             400

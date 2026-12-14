@@ -141,10 +141,10 @@ Actualmente, la API cuenta con los siguientes endpoints:
 | POST | `/api/sessions/login` | Inicia sesión mediante la estrategia `login` y establece la cookie JWT. |
 | GET | `/api/sessions/current` | Consulta el usuario autenticado mediante la estrategia `current` y una cookie JWT válida. |
 | POST | `/api/sessions/logout` | Cierra la sesión y elimina la cookie del cliente. |
-| GET | `/api/inscriptions` | Consulta todas las inscripciones. |
-| GET | `/api/inscriptions/:id` | Consulta una inscripción por su identificador. |
-| POST | `/api/inscriptions` | Crea o reactiva una inscripción. |
-| PATCH | `/api/inscriptions/:id/cancel` | Cancela una inscripción y libera sus entradas. |
+| GET | `/api/inscriptions` | Consulta las inscripciones propias (administrador: todas). Requiere autenticación. |
+| GET | `/api/inscriptions/:id` | Consulta una inscripción por su identificador (propietario o administrador). |
+| POST | `/api/inscriptions` | Crea o reactiva una inscripción propia (usuario autenticado de cualquier rol). |
+| PATCH | `/api/inscriptions/:id/cancel` | Cancela una inscripción y libera sus entradas (propietario o administrador). |
 | GET | `/api/users` | Lista los usuarios sin contraseñas (solo administrador). |
 
 ### Ejemplos de respuestas
@@ -389,6 +389,14 @@ El modelo `User` admite tres roles: `user` (usuario), `organizer` (organizador) 
 | Actualizar o cancelar eventos propios | No | No | Sí | Sí |
 | Actualizar o cancelar eventos ajenos | No | No | No | Sí |
 | Listar usuarios | No | No | No | Sí |
+| Listar inscripciones propias | No | Sí | Sí | Sí |
+| Listar todas las inscripciones | No | No | No | Sí |
+| Consultar una inscripción propia por ID | No | Sí | Sí | Sí |
+| Consultar una inscripción ajena por ID | No | No | No | Sí |
+| Crear o reactivar una inscripción propia | No | Sí | Sí | Sí |
+| Crear o reactivar una inscripción a nombre de terceros | No | No | No | No |
+| Cancelar una inscripción propia | No | Sí | Sí | Sí |
+| Cancelar una inscripción ajena | No | No | No | Sí |
 
 ### Middleware de autorización
 
@@ -518,7 +526,39 @@ El módulo permite consultar, crear, reactivar y cancelar inscripciones a evento
 - La reserva de entradas utiliza operaciones atómicas y las operaciones de inscripción se ejecutan mediante transacciones de MongoDB, centralizadas en `src/utils/transaction.utils.js`.
 - Las validaciones de entrada se encuentran en `src/validations/inscriptions.validation.js`.
 
-Actualmente, las rutas de inscripciones todavía no cuentan con autenticación ni autorización por roles. Su protección y el control de propiedad de las inscripciones quedan pendientes antes de utilizar la API en producción.
+### Autenticación, autorización y control de propiedad
+
+Las cuatro rutas de inscripciones requieren una sesión válida mediante `passportAuthenticate('current')` y utilizan `authorizeRoles('user', 'organizer', 'admin')`. El control de propiedad se aplica en `src/services/inscriptions.service.js`.
+
+- `GET /api/inscriptions`: los usuarios y organizadores consultan únicamente sus propias inscripciones; los administradores pueden consultar todas. El filtro se aplica en la consulta a MongoDB a través del repositorio y el DAO.
+- `GET /api/inscriptions/:id`: solo el propietario o un administrador puede consultar la inscripción.
+- `POST /api/inscriptions`: el propietario se obtiene exclusivamente de `req.user.id`. Si el cliente envía un campo `user` diferente del identificador autenticado, la solicitud se rechaza con 403. Esta restricción también se aplica a los administradores y a las reactivaciones.
+- `PATCH /api/inscriptions/:id/cancel`: solo el propietario o un administrador puede cancelar la inscripción. El control de propiedad se realiza antes de validar su estado y modificar las reservas.
+
+El rol `organizer` no otorga acceso a las inscripciones ajenas, incluso cuando corresponden a eventos propios.
+
+### Creación y reactivación de inscripciones
+
+Ejemplo de solicitud JSON para `POST /api/inscriptions`:
+
+```json
+{
+  "event": "IDENTIFICADOR_DEL_EVENTO",
+  "quantity": 2
+}
+```
+
+El campo `quantity` es opcional y su valor predeterminado es 1. No es necesario enviar el campo `user`. La creación y la reactivación devuelven `201 Created`; la reactivación conserva el identificador del registro original. Las consultas y la cancelación exitosa devuelven `200 OK`.
+
+### Errores de gestión de inscripciones
+
+| Código HTTP | Situación |
+|---|---|
+| 400 | Datos de creación inválidos o identificador inválido al cancelar. |
+| 401 | Falta una autenticación válida. |
+| 403 | Rol no autorizado, intento de suplantación de identidad o acceso a una inscripción ajena sin permisos. |
+| 404 | Recurso inexistente o identificador inválido al consultar una inscripción por ID. |
+| 409 | Inscripción activa duplicada, inscripción ya cancelada, evento no publicado o capacidad insuficiente. |
 
 ## Manejo centralizado de errores
 
@@ -612,7 +652,7 @@ Se realizaron pruebas manuales durante el desarrollo, la integración de Passpor
 | Current | Sin cookie, JWT manipulado o expirado | 401 Unauthorized |
 | Logout | Cierre de sesión | 200 OK |
 | Current | Después del logout | 401 Unauthorized |
-| API | Estado del servidor, consulta de eventos e inscripciones | 200 OK |
+| API | Estado del servidor, consulta de eventos e inscripciones (estas últimas con sesión válida) | 200 OK |
 | API | JSON mal formado | 400 Bad Request |
 | API | Ruta inexistente | 404 Not Found |
 
@@ -649,6 +689,30 @@ Se confirmaron los mensajes de error en español para las siete verificaciones f
 | Listado de usuarios con rol `admin` | 200, sin contraseñas |
 
 También se comprobó la cancelación de un evento con entradas reservadas y su inscripción asociada, así como la continuidad del flujo de login, current y logout. Estas verificaciones son manuales; la suite automatizada queda pendiente.
+
+### Pruebas de autorización y gestión de inscripciones
+
+| Operación | Resultado HTTP |
+|---|---|
+| Acceso a las cuatro rutas de inscripciones sin sesión | 401 |
+| Creación de inscripción propia por usuario u organizador, sin enviar `user` | 201 |
+| Creación o reactivación a nombre de otro usuario | 403 |
+| Listado de inscripciones propias por usuario u organizador | 200 |
+| Consulta de inscripción propia por usuario u organizador | 200 |
+| Consulta o cancelación de inscripción ajena por usuario u organizador | 403 |
+| Cancelación de inscripción propia por usuario u organizador | 200 |
+| Listado general de inscripciones por administrador | 200 |
+| Consulta y cancelación de inscripción ajena por administrador | 200 |
+| Reactivación de inscripción cancelada | 201, mismo identificador |
+| Solicitud de cinco entradas | 400 |
+| Reactivación sin enviar `quantity` | 201, cantidad predeterminada de 1 |
+| Intento de crear una inscripción activa duplicada | 409 |
+| Repetición de cancelación de inscripción | 409 |
+| Consulta de reservas del evento con una inscripción activa de una entrada | 200, `reservedTickets: 1` |
+| Consulta de reservas después de cancelar la inscripción | 200, `reservedTickets: 0` |
+| Consulta de reservas después de intentar una doble cancelación | 200, `reservedTickets: 0` |
+
+Las pruebas manuales de esta etapa verificaron la protección de las rutas, los permisos por rol y la continuidad de las reglas de negocio de las inscripciones. Los resultados se comprobaron mediante los códigos HTTP y, en las operaciones correspondientes, los datos devueltos por la API.
 
 ### Reproducción del flujo de autenticación
 

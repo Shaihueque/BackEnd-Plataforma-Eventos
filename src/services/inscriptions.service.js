@@ -1,3 +1,5 @@
+import mongoose from 'mongoose';
+
 import { AppError } from '../utils/AppError.js';
 import { executeTransaction } from '../utils/transaction.utils.js';
 
@@ -7,28 +9,104 @@ import * as inscriptionsRepository from '../repositories/inscriptions.repository
 import * as eventsRepository from '../repositories/events.repository.js';
 import * as usersRepository from '../repositories/users.repository.js';
 
-// Obtener todas las inscripciones
-export const getAllInscriptions = async () => {
-    return await inscriptionsRepository.getAllInscriptions();
+// Obtener las inscripciones según el usuario autenticado
+export const getAllInscriptions = async (authenticatedUser) => {
+
+    // Verificar que exista un usuario autenticado válido
+    if (!authenticatedUser || !mongoose.isObjectIdOrHexString(authenticatedUser.id)) {
+        throw new AppError('No autenticado', 401);
+    }
+
+    // Verificar que el rol esté autorizado
+    if (!['user', 'organizer', 'admin'].includes(authenticatedUser.role)) {
+        throw new AppError(
+            'No tenés permisos para realizar esta acción',
+            403
+        );
+    }
+
+    // Los administradores pueden consultar todas las inscripciones
+    if (authenticatedUser.role === 'admin') {
+        return await inscriptionsRepository.getAllInscriptions();
+    }
+
+    // Los demás usuarios solo pueden consultar sus propias inscripciones
+    return await inscriptionsRepository.getAllInscriptions({
+        user: authenticatedUser.id
+    });
 };
 
-// Obtener una inscripción por su ID
-export const getInscriptionById = async (id) => {
+// Obtener una inscripción por su ID según el usuario autenticado
+export const getInscriptionById = async (id, authenticatedUser) => {
+
+    // Verificar que exista un usuario autenticado válido
+    if (!authenticatedUser || !mongoose.isObjectIdOrHexString(authenticatedUser.id)) {
+        throw new AppError('No autenticado', 401);
+    }
+
+    // Verificar que el rol esté autorizado
+    if (!['user', 'organizer', 'admin'].includes(authenticatedUser.role)) {
+        throw new AppError(
+            'No tenés permisos para realizar esta acción',
+            403
+        );
+    }
 
     // Comprobar que el identificador sea válido
     if (!isValidInscriptionId(id)) {
         return null;
     }
 
-    return await inscriptionsRepository.getInscriptionById(id);
+    // Buscar la inscripción
+    const inscription =
+        await inscriptionsRepository.getInscriptionById(id);
+
+    // Verificar que la inscripción exista
+    if (!inscription) {
+        return null;
+    }
+
+    // Verificar la propiedad de la inscripción
+    if (authenticatedUser.role !== 'admin' && inscription.user.toString() !== authenticatedUser.id) {
+        throw new AppError(
+            'No tenés permisos para realizar esta acción',
+            403
+        );
+    }
+
+    return inscription;
 };
 
 // Crear o reactivar una inscripción
-export const createInscription = async (inscriptionData) => {
+export const createInscription = async (inscriptionData, authenticatedUser) => {
 
-    // Validar los datos de entrada
+    // Verificar que exista un usuario autenticado válido
+    if (!authenticatedUser || !mongoose.isObjectIdOrHexString(authenticatedUser.id)) {
+        throw new AppError('No autenticado', 401);
+    }
+
+    // Verificar que el rol esté autorizado
+    if (!['user', 'organizer', 'admin'].includes(authenticatedUser.role)) {
+        throw new AppError(
+            'No tenés permisos para realizar esta acción',
+            403
+        );
+    }
+
+    // Impedir inscripciones a nombre de otros usuarios
+    if (Object.hasOwn(inscriptionData ?? {}, 'user') && inscriptionData.user !== authenticatedUser.id) {
+        throw new AppError(
+            'No tenés permisos para realizar esta acción',
+            403
+        );
+    }
+
+    // Validar los datos utilizando el identificador autenticado
     const { user, event, quantity } =
-        validateCreateInscriptionData(inscriptionData);
+        validateCreateInscriptionData({
+            ...inscriptionData,
+            user: authenticatedUser.id
+        });
 
     // Verificar que el usuario exista
     const existingUser = await usersRepository.getUserById(user);
@@ -143,7 +221,20 @@ export const createInscription = async (inscriptionData) => {
 };
 
 // Cancelar una inscripción y liberar sus entradas
-export const cancelInscription = async (id) => {
+export const cancelInscription = async (id, authenticatedUser) => {
+
+    // Verificar que exista un usuario autenticado válido
+    if (!authenticatedUser || !mongoose.isObjectIdOrHexString(authenticatedUser.id)) {
+        throw new AppError('No autenticado', 401);
+    }
+
+    // Verificar que el rol esté autorizado
+    if (!['user', 'organizer', 'admin'].includes(authenticatedUser.role)) {
+        throw new AppError(
+            'No tenés permisos para realizar esta acción',
+            403
+        );
+    }
 
     // Validar el identificador
     validateInscriptionId(id);
@@ -162,6 +253,14 @@ export const cancelInscription = async (id) => {
             throw new AppError(
                 'La inscripción no existe',
                 404
+            );
+        }
+
+        // Verificar la propiedad de la inscripción
+        if (authenticatedUser.role !== 'admin' && inscription.user.toString() !== authenticatedUser.id) {
+            throw new AppError(
+                'No tenés permisos para realizar esta acción',
+                403
             );
         }
 

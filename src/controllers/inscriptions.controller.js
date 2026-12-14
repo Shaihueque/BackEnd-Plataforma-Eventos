@@ -1,9 +1,11 @@
 import * as inscriptionsService from '../services/inscriptions.service.js';
 import { AppError } from '../utils/AppError.js';
 
-// Obtener todas las inscripciones
+// Obtener las inscripciones según el usuario autenticado
 export const getInscriptions = async (req, res) => {
-    const inscriptions = await inscriptionsService.getAllInscriptions();
+    const user = req.user;
+
+    const inscriptions = await inscriptionsService.getAllInscriptions(user);
 
     return res.status(200).json({
         status: 'success',
@@ -15,8 +17,9 @@ export const getInscriptions = async (req, res) => {
 // Obtener una inscripción por ID
 export const getInscriptionById = async (req, res) => {
     const { id } = req.params;
+    const user = req.user;
 
-    const inscription = await inscriptionsService.getInscriptionById(id);
+    const inscription = await inscriptionsService.getInscriptionById(id, user);
 
     // Verificar que la inscripción exista
     if (!inscription) {
@@ -35,7 +38,12 @@ export const getInscriptionById = async (req, res) => {
 
 // Crear o reactivar una inscripción
 export const createInscription = async (req, res) => {
-    const inscription = await inscriptionsService.createInscription(req.body);
+    const user = req.user;
+
+    const inscription = await inscriptionsService.createInscription(
+        req.body,
+        user
+    );
 
     return res.status(201).json({
         status: 'success',
@@ -47,8 +55,9 @@ export const createInscription = async (req, res) => {
 // Cancelar una inscripción
 export const cancelInscription = async (req, res) => {
     const { id } = req.params;
+    const user = req.user;
 
-    const inscription = await inscriptionsService.cancelInscription(id);
+    const inscription = await inscriptionsService.cancelInscription(id, user);
 
     return res.status(200).json({
         status: 'success',

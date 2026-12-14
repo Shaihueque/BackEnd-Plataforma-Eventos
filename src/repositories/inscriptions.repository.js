@@ -1,8 +1,8 @@
 import * as inscriptionsDAO from '../dao/inscriptions.dao.js';
 
-// Obtener todas las inscripciones
-export const getAllInscriptions = async () => {
-    return await inscriptionsDAO.getAllInscriptions();
+// Obtener las inscripciones según los filtros recibidos
+export const getAllInscriptions = async (filters = {}) => {
+    return await inscriptionsDAO.getAllInscriptions(filters);
 };
 
 // Obtener una inscripción por su ID

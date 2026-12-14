@@ -1,8 +1,8 @@
 import Inscription from '../models/Inscription.js';
 
-// Obtener todas las inscripciones
-export const getAllInscriptions = async () => {
-    return await Inscription.find().lean();
+// Obtener las inscripciones según los filtros recibidos
+export const getAllInscriptions = async (filters = {}) => {
+    return await Inscription.find(filters).lean();
 };
 
 // Obtener una inscripción por su ID
